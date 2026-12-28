@@ -3,11 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RadTemplate — Radiology Heading-Only Template Finder</title>
-  <meta name="description" content="Fast heading-only radiology report template finder for CT, MRI, US, DX, NM, MG, and PT. Segregates Standard non-# templates from # templates with browser-based MS Word viewing.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <title>RadTemplate — Fast Radiology Heading-Only Template Finder</title>
+  <meta name="description" content="Fast heading-only radiology report template finder for CT, MRI, US, DX, NM, MG, and PT. Instant browser reading, optional RTF editor, Standard vs # segregation, and 1-tap .docx / .rtf download.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b6e78'/%3E%3Ccircle cx='16' cy='16' r='8.5' fill='none' stroke='%23ffffff' stroke-width='2.2'/%3E%3Cpath d='M16 11v10M11 16h10' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -94,7 +91,7 @@
 
           <div class="list-status-bar">
             <span id="results-summary" class="results-summary">Loading templates…</span>
-            <span class="scope-tag" id="scope-tag" title="Search only scans heading metadata. Report body text is never downloaded or indexed.">
+            <span class="scope-tag" id="scope-tag" title="Search only scans heading metadata. Report body text is never indexed.">
               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
               </svg>
@@ -116,7 +113,7 @@
         </div>
       </section>
 
-      <!-- Right Column: Browser MS Word Viewer -->
+      <!-- Right Column: Instant Viewer + Optional RTF Editor + External Word -->
       <section class="viewer-pane" id="viewer-pane" aria-label="Document viewer">
         <!-- Empty / Welcome Viewer State -->
         <div id="viewer-welcome" class="viewer-welcome">
@@ -129,10 +126,10 @@
                 <line x1="8" y1="17" x2="13" y2="17"></line>
               </svg>
             </div>
-            <h2 class="welcome-title">Select a template to open in Word</h2>
+            <h2 class="welcome-title">Select a template to open instantly</h2>
             <p class="welcome-desc">
-              Standard non-<code>#</code> templates are loaded by default for routine scan-centre reporting.
-              Switch to <strong># Templates</strong> anytime to search the segregated 228-template archive.
+              <strong>Instant View</strong> reads <code>.docx</code> directly in your browser (~100 ms, mobile-ready) without waiting on Microsoft's viewer.
+              Switch to <strong>RTF Editor</strong> anytime to edit, copy formatted text, or save <code>.rtf</code>.
             </p>
 
             <div class="quick-picks" id="quick-picks">
@@ -182,56 +179,108 @@
                   <span id="viewer-modality-badge" class="mod-badge">CT</span>
                   <span id="viewer-group-badge" class="pool-badge">Standard</span>
                   <span id="viewer-size" class="viewer-size">32 KB</span>
+                  <span id="viewer-speed" class="viewer-speed hidden"></span>
                 </div>
                 <h2 id="viewer-title" class="viewer-title">Template Heading</h2>
                 <p id="viewer-alt-title" class="viewer-alt-title hidden"></p>
               </div>
+              <button id="pin-active-btn" class="icon-btn" type="button" aria-pressed="false" title="Pin template">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                </svg>
+              </button>
             </div>
 
             <div class="viewer-toolbar">
               <div class="viewer-toolbar-left">
-                <div class="engine-switch" role="group" aria-label="Browser viewer engine">
-                  <button id="engine-office" class="engine-btn is-active" type="button" data-engine="office">MS Word</button>
-                  <button id="engine-google" class="engine-btn" type="button" data-engine="google">Google Viewer</button>
+                <div class="engine-switch" role="tablist" aria-label="Document view mode">
+                  <button id="mode-instant" class="engine-btn is-active" type="button" role="tab" aria-selected="true" data-mode="instant">Instant View</button>
+                  <button id="mode-rtf" class="engine-btn" type="button" role="tab" aria-selected="false" data-mode="rtf">RTF Editor</button>
+                  <button id="mode-office" class="engine-btn" type="button" role="tab" aria-selected="false" data-mode="office">MS Word</button>
+                  <button id="mode-google" class="engine-btn" type="button" role="tab" aria-selected="false" data-mode="google">Google</button>
                 </div>
-                <button id="reload-viewer-btn" class="icon-btn icon-btn-sm" type="button" title="Reload preview" aria-label="Reload preview">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="23 4 23 10 17 10"></polyline>
-                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                  </svg>
-                </button>
               </div>
 
               <div class="viewer-toolbar-right">
-                <button id="pin-active-btn" class="btn btn-secondary btn-sm" type="button" aria-pressed="false">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
-                  </svg>
-                  <span id="pin-active-label">Pin</span>
-                </button>
-                <button id="copy-heading-btn" class="btn btn-secondary btn-sm" type="button">
+                <button id="copy-doc-btn" class="btn btn-secondary btn-sm" type="button" title="Copy formatted report text (keeps bold & spacing for MS Word / RIS)">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
                   </svg>
-                  <span>Copy Title</span>
+                  <span id="copy-doc-label">Copy</span>
+                </button>
+                <button id="share-docx-btn" class="btn btn-secondary btn-sm hidden" type="button" title="Share or open .docx in a mobile app">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="18" cy="5" r="3"></circle>
+                    <circle cx="6" cy="12" r="3"></circle>
+                    <circle cx="18" cy="19" r="3"></circle>
+                    <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                    <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+                  </svg>
+                  <span>Share</span>
                 </button>
                 <a id="open-word-tab" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer">
-                  <span>Open in Word</span>
+                  <span id="open-word-label">Open in Word</span>
                   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
                     <polyline points="15 3 21 3 21 9"></polyline>
                     <line x1="10" y1="14" x2="21" y2="3"></line>
                   </svg>
                 </a>
-                <a id="download-docx-btn" class="btn btn-primary btn-sm" href="#" download>
+                <button id="download-rtf-btn" class="btn btn-secondary btn-sm hidden" type="button" title="Download edited report as .rtf">
+                  <span>Save .rtf</span>
+                </button>
+                <button id="download-docx-btn" class="btn btn-primary btn-sm" type="button">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                     <polyline points="7 10 12 15 17 10"></polyline>
                     <line x1="12" y1="15" x2="12" y2="3"></line>
                   </svg>
-                  <span>Download .docx</span>
-                </a>
+                  <span>.docx</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- RTF Rich-Text Formatting Toolbar (shown only in RTF Editor mode) -->
+            <div id="rtf-toolbar" class="rtf-toolbar hidden" role="toolbar" aria-label="RTF formatting controls">
+              <div class="rtf-group">
+                <button type="button" class="rtf-btn" data-cmd="undo" title="Undo" aria-label="Undo">↶</button>
+                <button type="button" class="rtf-btn" data-cmd="redo" title="Redo" aria-label="Redo">↷</button>
+              </div>
+              <span class="rtf-sep" aria-hidden="true"></span>
+              <div class="rtf-group">
+                <select id="rtf-font" class="rtf-select" aria-label="Font family" title="Font family">
+                  <option value="Calibri">Calibri</option>
+                  <option value="Arial">Arial</option>
+                  <option value="Times New Roman">Times New Roman</option>
+                </select>
+                <select id="rtf-size" class="rtf-select rtf-select-sm" aria-label="Font size" title="Font size">
+                  <option value="10">10 pt</option>
+                  <option value="11" selected>11 pt</option>
+                  <option value="12">12 pt</option>
+                  <option value="14">14 pt</option>
+                </select>
+              </div>
+              <span class="rtf-sep" aria-hidden="true"></span>
+              <div class="rtf-group">
+                <button type="button" class="rtf-btn rtf-b" data-cmd="bold" title="Bold (Ctrl+B)" aria-label="Bold">B</button>
+                <button type="button" class="rtf-btn rtf-i" data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic">I</button>
+                <button type="button" class="rtf-btn rtf-u" data-cmd="underline" title="Underline (Ctrl+U)" aria-label="Underline">U</button>
+                <button type="button" class="rtf-btn rtf-s" data-cmd="strikeThrough" title="Strikethrough" aria-label="Strikethrough">S</button>
+              </div>
+              <span class="rtf-sep" aria-hidden="true"></span>
+              <div class="rtf-group">
+                <button type="button" class="rtf-btn" data-cmd="justifyLeft" title="Align left" aria-label="Align left">L</button>
+                <button type="button" class="rtf-btn" data-cmd="justifyCenter" title="Center" aria-label="Align center">C</button>
+                <button type="button" class="rtf-btn" data-cmd="justifyRight" title="Align right" aria-label="Align right">R</button>
+                <button type="button" class="rtf-btn" data-cmd="insertUnorderedList" title="Bullet list" aria-label="Bullet list">•</button>
+                <button type="button" class="rtf-btn" data-cmd="insertOrderedList" title="Numbered list" aria-label="Numbered list">1.</button>
+              </div>
+              <span class="rtf-sep" aria-hidden="true"></span>
+              <div class="rtf-group">
+                <button id="rtf-copy-plain-btn" type="button" class="rtf-btn rtf-btn-text" title="Copy plain text">Plain</button>
+                <button id="rtf-print-btn" type="button" class="rtf-btn rtf-btn-text" title="Print or Save as PDF">Print</button>
+                <button id="rtf-reset-btn" type="button" class="rtf-btn rtf-btn-text rtf-btn-warn" title="Reset edits back to original template">Reset</button>
               </div>
             </div>
           </div>
@@ -239,29 +288,41 @@
           <div class="viewer-stage">
             <div id="viewer-loading" class="viewer-overlay hidden">
               <div class="spinner" aria-hidden="true"></div>
-              <p>Loading document in browser viewer…</p>
+              <p id="viewer-loading-text">Opening report…</p>
             </div>
 
+            <!-- Fast Native Browser View & Optional RTF Editor -->
+            <div id="native-doc-wrap" class="native-doc-wrap">
+              <div id="doc-image-banner" class="doc-banner hidden">
+                This template contains embedded images/diagrams. Use <strong>.docx</strong> download or <strong>MS Word</strong> tab for full graphics.
+              </div>
+              <div id="rtf-dirty-banner" class="doc-banner doc-banner-edit hidden">
+                <span>Draft edited locally in your browser — download <strong>Save .rtf</strong> or tap <strong>Copy</strong> to paste into Word / RIS.</span>
+                <span id="rtf-word-count" class="rtf-wc"></span>
+              </div>
+              <div id="doc-paper" class="doc-paper" spellcheck="true"></div>
+            </div>
+
+            <!-- External iframe viewers (lazy-loaded only on MS Word / Google tabs) -->
             <div id="viewer-localhost-notice" class="viewer-overlay viewer-notice hidden">
               <div class="notice-card">
-                <h3>Local preview mode</h3>
+                <h3>External viewer needs public HTTPS URL</h3>
                 <p>
-                  Microsoft Word Online needs a public HTTPS URL (such as your live GitHub Pages site) to render <code>.docx</code> files inside this frame.
+                  Microsoft Word Online and Google Docs Viewer can only load <code>.docx</code> files from a public URL (such as GitHub Pages).
                 </p>
                 <p class="notice-sub">
-                  You can still test all heading searches, modality filters, Standard vs <code>#</code> segregation, and download this exact <code>.docx</code> file right now.
+                  Use <strong>Instant View</strong> or <strong>RTF Editor</strong> right here — they work offline/locally and load in ~100 ms.
                 </p>
                 <div class="notice-actions">
-                  <a id="notice-download-btn" class="btn btn-primary btn-sm" href="#" download>Download .docx</a>
-                  <button id="notice-copy-url-btn" class="btn btn-secondary btn-sm" type="button">Copy file path</button>
+                  <button id="notice-instant-btn" class="btn btn-primary btn-sm" type="button">Switch to Instant View</button>
                 </div>
               </div>
             </div>
 
             <iframe
               id="doc-iframe"
-              class="doc-iframe"
-              title="Microsoft Word Document Preview"
+              class="doc-iframe hidden"
+              title="External Document Preview"
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
               referrerpolicy="no-referrer-when-downgrade"
             ></iframe>
@@ -269,7 +330,10 @@
 
           <footer class="viewer-footer">
             <code id="viewer-file-path" class="viewer-file-path">docs/standard/ct/…</code>
-            <button id="copy-link-btn" class="footer-link-btn" type="button">Copy .docx URL</button>
+            <div class="footer-actions">
+              <button id="copy-heading-btn" class="footer-link-btn" type="button">Copy heading</button>
+              <button id="copy-link-btn" class="footer-link-btn" type="button">Copy URL</button>
+            </div>
           </footer>
         </div>
       </section>
@@ -279,6 +343,7 @@
   <!-- Toast notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <script src="docx-rtf.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

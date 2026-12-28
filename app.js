@@ -1,9 +1,10 @@
 /* ==========================================================================
-   RadTemplate — Heading-Only Radiology Template Finder
-   STRICT DESIGN GUARANTEE:
-   - Never fetches, indexes, or searches report body content.
-   - Standard (non-#) templates load by default from data/standard-index.json.
-   - Segregated # templates load lazily from data/hash-index.json only when requested.
+   RadTemplate — Fast Heading-Only Radiology Template Finder
+   - Strictly heading-only search index (zero body content indexed/searched).
+   - Standard (72 non-#) loads by default; # Templates (228) lazy-load on demand.
+   - Instant client-side DOCX reader (~100ms, zero external viewer latency).
+   - Optional RTF Editor (rich formatting + Save .rtf + Copy formatted).
+   - Mobile-fixed Open in Word (ms-word: deep link + Web Share .docx API).
    ========================================================================== */
 
 (() => {
@@ -13,7 +14,7 @@
     theme: 'radtpl_theme_v1',
     pinned: 'radtpl_pinned_v1',
     recent: 'radtpl_recent_v1',
-    engine: 'radtpl_viewer_engine_v1',
+    mode: 'radtpl_view_mode_v1',
   };
 
   const MOD_ORDER = ['CT', 'MRI', 'US', 'DX', 'MG', 'NM', 'PT'];
@@ -40,10 +41,16 @@
     filtered: [],
     selectedId: null,
     selectedItem: null,
-    viewerEngine: loadStorage(STORAGE.engine, 'office'), // 'office' | 'google'
+
+    viewMode: loadStorage(STORAGE.mode, 'instant'), // 'instant' | 'rtf' | 'office' | 'google'
+    rtfFont: 'Calibri',
+    rtfSize: 11,
+    rtfDrafts: new Map(), // id -> { html, dirty }
+    docxCache: new Map(), // id -> { buffer, blobUrl, html, hasImages, ms }
+    inflightDocPromise: null,
 
     pinnedIds: new Set(loadStorage(STORAGE.pinned, [])),
-    recentEntries: loadStorage(STORAGE.recent, []), // [{id, group, name, modality}]
+    recentEntries: loadStorage(STORAGE.recent, []),
   };
 
   // Cache DOM refs
@@ -79,34 +86,66 @@
     viewerModBadge: document.getElementById('viewer-modality-badge'),
     viewerGroupBadge: document.getElementById('viewer-group-badge'),
     viewerSize: document.getElementById('viewer-size'),
+    viewerSpeed: document.getElementById('viewer-speed'),
     viewerTitle: document.getElementById('viewer-title'),
     viewerAltTitle: document.getElementById('viewer-alt-title'),
-
-    engineOffice: document.getElementById('engine-office'),
-    engineGoogle: document.getElementById('engine-google'),
-    reloadViewerBtn: document.getElementById('reload-viewer-btn'),
     pinActiveBtn: document.getElementById('pin-active-btn'),
-    pinActiveLabel: document.getElementById('pin-active-label'),
-    copyHeadingBtn: document.getElementById('copy-heading-btn'),
+
+    modeInstant: document.getElementById('mode-instant'),
+    modeRtf: document.getElementById('mode-rtf'),
+    modeOffice: document.getElementById('mode-office'),
+    modeGoogle: document.getElementById('mode-google'),
+
+    copyDocBtn: document.getElementById('copy-doc-btn'),
+    copyDocLabel: document.getElementById('copy-doc-label'),
+    shareDocxBtn: document.getElementById('share-docx-btn'),
     openWordTab: document.getElementById('open-word-tab'),
+    openWordLabel: document.getElementById('open-word-label'),
+    downloadRtfBtn: document.getElementById('download-rtf-btn'),
     downloadDocxBtn: document.getElementById('download-docx-btn'),
 
+    rtfToolbar: document.getElementById('rtf-toolbar'),
+    rtfFont: document.getElementById('rtf-font'),
+    rtfSize: document.getElementById('rtf-size'),
+    rtfCopyPlainBtn: document.getElementById('rtf-copy-plain-btn'),
+    rtfPrintBtn: document.getElementById('rtf-print-btn'),
+    rtfResetBtn: document.getElementById('rtf-reset-btn'),
+
     viewerLoading: document.getElementById('viewer-loading'),
+    viewerLoadingText: document.getElementById('viewer-loading-text'),
+    nativeDocWrap: document.getElementById('native-doc-wrap'),
+    docImageBanner: document.getElementById('doc-image-banner'),
+    rtfDirtyBanner: document.getElementById('rtf-dirty-banner'),
+    rtfWordCount: document.getElementById('rtf-word-count'),
+    docPaper: document.getElementById('doc-paper'),
+
     viewerLocalNotice: document.getElementById('viewer-localhost-notice'),
-    noticeDownloadBtn: document.getElementById('notice-download-btn'),
-    noticeCopyUrlBtn: document.getElementById('notice-copy-url-btn'),
+    noticeInstantBtn: document.getElementById('notice-instant-btn'),
     docIframe: document.getElementById('doc-iframe'),
     viewerFilePath: document.getElementById('viewer-file-path'),
+    copyHeadingBtn: document.getElementById('copy-heading-btn'),
     copyLinkBtn: document.getElementById('copy-link-btn'),
     toast: document.getElementById('toast'),
   };
 
   let toastTimer = null;
   let loadFallbackTimer = null;
+  let activeSelectToken = 0;
 
   /* ------------------------------------------------------------------------
-     Storage & Theme Helpers
+     Helpers: Platform, Storage, Theme, Toast
      ------------------------------------------------------------------------ */
+
+  function isMobileDevice() {
+    const ua = navigator.userAgent || '';
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches);
+  }
+
+  function isLocalHost() {
+    const h = location.hostname;
+    return !h || h === 'localhost' || h === '127.0.0.1' || h === '::1' || location.protocol === 'file:';
+  }
 
   function loadStorage(key, fallback) {
     try {
@@ -132,11 +171,7 @@
 
   function initTheme() {
     const saved = loadStorage(STORAGE.theme, null);
-    if (saved === 'dark' || saved === 'light') {
-      applyTheme(saved);
-    } else {
-      applyTheme('light');
-    }
+    applyTheme(saved === 'dark' ? 'dark' : 'light');
   }
 
   function showToast(msg) {
@@ -145,7 +180,24 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.toast.classList.remove('is-visible');
-    }, 2000);
+    }, 2100);
+  }
+
+  function sanitizeFilename(name, ext) {
+    const base = String(name || 'report')
+      .replace(/^#\s*/, '')
+      .replace(/[^a-zA-Z0-9._ -]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80) || 'report';
+    return `${base}.${ext}`;
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   /* ------------------------------------------------------------------------
@@ -207,13 +259,12 @@
   function getActivePoolItems() {
     if (state.activeGroup === 'standard') return state.standard;
     if (state.activeGroup === 'hash') return state.hash;
-    // Pinned: combine standard + loaded hash (if user pinned any hash items, auto-load hash on demand)
     const combined = state.hashLoaded ? [...state.standard, ...state.hash] : [...state.standard];
     return combined.filter((it) => state.pinnedIds.has(it.id));
   }
 
   /* ------------------------------------------------------------------------
-     Normalization & Heading-Only Search Engine
+     Heading-Only Search Engine
      ------------------------------------------------------------------------ */
 
   function normalizeForSearch(str) {
@@ -230,36 +281,25 @@
     const t = token.toLowerCase();
     const variants = new Set([t]);
     if (t === 'us' || t === 'usg' || t === 'ultrasound') {
-      variants.add('us');
-      variants.add('usg');
-      variants.add('ultrasound');
+      variants.add('us'); variants.add('usg'); variants.add('ultrasound');
     }
     if (t === 'xray' || t === 'dx' || t === 'radiograph') {
-      variants.add('x');
-      variants.add('ray');
-      variants.add('dx');
+      variants.add('x'); variants.add('ray'); variants.add('dx');
     }
     if (t === 'ls' || t === 'lumbosacral') {
-      variants.add('ls');
-      variants.add('lumbosacral');
+      variants.add('ls'); variants.add('lumbosacral');
     }
     if (t === 'dorsolumbar' || t === 'dl') {
-      variants.add('dl');
-      variants.add('dorsolumbar');
+      variants.add('dl'); variants.add('dorsolumbar');
     }
     if (t === 'mammo' || t === 'mammogram' || t === 'mg') {
-      variants.add('mammo');
-      variants.add('mammogram');
-      variants.add('mg');
+      variants.add('mammo'); variants.add('mammogram'); variants.add('mg');
     }
     if (t === 'angio' || t === 'angiography' || t === 'angiogram') {
-      variants.add('angio');
-      variants.add('angiography');
-      variants.add('angiogram');
+      variants.add('angio'); variants.add('angiography'); variants.add('angiogram');
     }
     if (t === 'plain' || t === 'ncct') {
-      variants.add('plain');
-      variants.add('ncct');
+      variants.add('plain'); variants.add('ncct');
     }
     return [...variants];
   }
@@ -272,14 +312,11 @@
     const rawTokens = normQuery.split(/\s+/).filter(Boolean);
     const nameNorm = normalizeForSearch(item.name);
     const altNorm = normalizeForSearch(item.altTitle);
-    const modNorm = item.modality.toLowerCase();
-    const combinedNorm = `${nameNorm} ${altNorm} ${modNorm}`;
+    const combinedNorm = `${nameNorm} ${altNorm} ${item.modality.toLowerCase()}`;
 
-    // Every query token (or its radiology synonym) must match HEADING metadata only
     for (const tok of rawTokens) {
       const variants = expandTokenVariants(tok);
-      const matched = variants.some((v) => combinedNorm.includes(v));
-      if (!matched) return 0;
+      if (!variants.some((v) => combinedNorm.includes(v))) return 0;
     }
 
     let score = 10;
@@ -288,7 +325,6 @@
     if (rawTokens.every((tok) => expandTokenVariants(tok).some((v) => nameNorm.includes(v)))) {
       score += 18;
     }
-    // Prefer shorter, cleaner exact headings
     score -= Math.min(nameNorm.length * 0.05, 5);
     return score;
   }
@@ -310,20 +346,8 @@
       .filter((t) => t.length >= 2);
     if (!terms.length) return safe;
 
-    // Also highlight C.T. when user searches CT
-    const patternParts = terms.map((t) => {
-      if (t.toLowerCase() === 'ct') return 'c\\.?\\s*t\\.?';
-      return t;
-    });
-    const regex = new RegExp(`(${patternParts.join('|')})`, 'gi');
-    return safe.replace(regex, '<mark>$1</mark>');
-  }
-
-  function formatBytes(bytes) {
-    if (!bytes) return '';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    const patternParts = terms.map((t) => (t.toLowerCase() === 'ct' ? 'c\\.?\\s*t\\.?' : t));
+    return safe.replace(new RegExp(`(${patternParts.join('|')})`, 'gi'), '<mark>$1</mark>');
   }
 
   /* ------------------------------------------------------------------------
@@ -333,9 +357,7 @@
   function renderModalityFilters() {
     const pool = getActivePoolItems();
     const counts = {};
-    for (const item of pool) {
-      counts[item.modality] = (counts[item.modality] || 0) + 1;
-    }
+    for (const item of pool) counts[item.modality] = (counts[item.modality] || 0) + 1;
 
     const availableMods = MOD_ORDER.filter((m) => counts[m]);
     if (state.activeModality !== 'ALL' && !counts[state.activeModality]) {
@@ -370,23 +392,15 @@
   function applyFiltersAndRender() {
     const pool = getActivePoolItems();
     const q = state.query.trim();
-
     const matched = [];
     for (const item of pool) {
       if (state.activeModality !== 'ALL' && item.modality !== state.activeModality) continue;
       const score = scoreHeadingMatch(item, q);
-      if (score > 0) {
-        matched.push({ item, score });
-      }
+      if (score > 0) matched.push({ item, score });
     }
-
     if (q) {
-      matched.sort((a, b) => {
-        if (b.score !== a.score) return b.score - a.score;
-        return a.item.name.localeCompare(b.item.name);
-      });
+      matched.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.item.name.localeCompare(b.item.name)));
     }
-
     state.filtered = matched.map((m) => m.item);
     renderTemplateList();
   }
@@ -394,15 +408,9 @@
   function renderTemplateList() {
     const q = state.query.trim();
     const poolLabel =
-      state.activeGroup === 'standard'
-        ? 'standard'
-        : state.activeGroup === 'hash'
-        ? '# archive'
-        : 'pinned';
-
+      state.activeGroup === 'standard' ? 'standard' : state.activeGroup === 'hash' ? '# archive' : 'pinned';
     const modText = state.activeModality === 'ALL' ? '' : ` · ${state.activeModality}`;
     el.resultsSummary.textContent = `${state.filtered.length} ${state.filtered.length === 1 ? 'template' : 'templates'} in ${poolLabel}${modText}`;
-
     el.templateList.innerHTML = '';
 
     if (state.filtered.length === 0) {
@@ -418,7 +426,6 @@
           ? `No headings in ${poolLabel} matched "${q}".`
           : 'No templates match this modality filter.';
         el.emptyResetBtn.textContent = 'Reset filters';
-
         if (state.activeGroup === 'standard' && q) {
           el.emptySwitchBtn.textContent = 'Search # Templates (228) →';
           el.emptySwitchBtn.classList.remove('hidden');
@@ -433,8 +440,8 @@
     }
 
     el.emptyState.classList.add('hidden');
-
     const frag = document.createDocumentFragment();
+
     for (const item of state.filtered) {
       const li = document.createElement('li');
       const isSelected = item.id === state.selectedId;
@@ -447,7 +454,6 @@
       const altHtml = item.altTitle
         ? `<div class="tpl-alt" title="${escapeHtml(item.altTitle)}">${highlightHeading(item.altTitle, q)}</div>`
         : '';
-
       const hashTagHtml = item.isHash ? `<span class="hash-pill-inline"># template</span>` : '';
 
       li.innerHTML = `
@@ -480,9 +486,7 @@
         const actionEl = e.target.closest('[data-action]');
         if (actionEl) {
           e.stopPropagation();
-          if (actionEl.dataset.action === 'pin') {
-            togglePin(item.id);
-          }
+          if (actionEl.dataset.action === 'pin') togglePin(item.id);
           return;
         }
         selectTemplate(item);
@@ -530,7 +534,6 @@
           el.emptySwitchBtn.classList.add('hidden');
           return;
         }
-        // For Pinned, fall through and still display any pinned Standard templates
       }
     }
 
@@ -541,49 +544,177 @@
   }
 
   /* ------------------------------------------------------------------------
-     Document Viewer (MS Word Online + Google Docs fallback)
+     Fast Cached DOCX Fetch + Parse
      ------------------------------------------------------------------------ */
 
-  function isLocalHost() {
-    const h = location.hostname;
-    return (
-      !h ||
-      h === 'localhost' ||
-      h === '127.0.0.1' ||
-      h === '::1' ||
-      location.protocol === 'file:'
-    );
+  async function fetchAndParseDocx(item) {
+    const cached = state.docxCache.get(item.id);
+    if (cached) return { ...cached, fromCache: true };
+
+    const t0 = performance.now();
+    const res = await fetch(item.file, { cache: 'force-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status} fetching .docx`);
+    const buffer = await res.arrayBuffer();
+    const parsed = await window.RadDocxRtf.parseDocxArrayBuffer(buffer);
+    const ms = Math.max(1, Math.round(performance.now() - t0));
+
+    const blob = new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+    const entry = {
+      buffer,
+      blob,
+      blobUrl: URL.createObjectURL(blob),
+      html: parsed.html,
+      hasImages: parsed.hasImages,
+      ms,
+    };
+    state.docxCache.set(item.id, entry);
+    return { ...entry, fromCache: false };
   }
+
+  /* ------------------------------------------------------------------------
+     Viewer Modes: Instant View | RTF Editor | MS Word | Google
+     ------------------------------------------------------------------------ */
 
   function getAbsoluteDocUrl(item) {
     return new URL(item.file, location.href).href;
   }
 
-  function getViewerUrl(item, engine, mode = 'embed') {
-    const absUrl = encodeURIComponent(getAbsoluteDocUrl(item));
-    if (engine === 'google') {
-      return mode === 'tab'
-        ? `https://docs.google.com/viewer?url=${absUrl}`
-        : `https://docs.google.com/gview?url=${absUrl}&embedded=true`;
+  function updateOpenWordLink(item) {
+    const absUrl = getAbsoluteDocUrl(item);
+    if (isMobileDevice()) {
+      // Native Microsoft Word app deep link (reliable on Android/iOS)
+      el.openWordTab.href = `ms-word:ofv|u|${absUrl}`;
+      el.openWordTab.removeAttribute('target');
+      el.openWordLabel.textContent = 'Word App';
+      el.openWordTab.title = 'Open directly in Microsoft Word mobile app';
+    } else {
+      el.openWordTab.href = `https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(absUrl)}`;
+      el.openWordTab.setAttribute('target', '_blank');
+      el.openWordLabel.textContent = 'Open in Word';
+      el.openWordTab.title = 'Open in Microsoft Word Online (new tab)';
     }
-    // Microsoft Office Online Word Viewer
-    return mode === 'tab'
-      ? `https://view.officeapps.live.com/op/view.aspx?src=${absUrl}`
-      : `https://view.officeapps.live.com/op/embed.aspx?src=${absUrl}`;
+
+    // Show Share button on mobile / browsers supporting Web Share API
+    const canWebShare = typeof navigator.share === 'function';
+    el.shareDocxBtn.classList.toggle('hidden', !canWebShare);
+  }
+
+  function syncModeTabs() {
+    [
+      [el.modeInstant, 'instant'],
+      [el.modeRtf, 'rtf'],
+      [el.modeOffice, 'office'],
+      [el.modeGoogle, 'google'],
+    ].forEach(([btn, mode]) => {
+      const active = state.viewMode === mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+
+    const isRtf = state.viewMode === 'rtf';
+    el.rtfToolbar.classList.toggle('hidden', !isRtf);
+    el.downloadRtfBtn.classList.toggle('hidden', !isRtf);
+    el.docPaper.contentEditable = isRtf ? 'true' : 'false';
+    el.docPaper.classList.toggle('is-editing', isRtf);
+    el.copyDocLabel.textContent = isRtf ? 'Copy Formatted' : 'Copy';
+  }
+
+  function updateWordCount() {
+    const text = (el.docPaper.innerText || '').trim();
+    const words = text ? text.split(/\s+/).length : 0;
+    el.rtfWordCount.textContent = `${words} words`;
+  }
+
+  function applyRtfTypography() {
+    el.docPaper.style.fontFamily = `'${state.rtfFont}', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif`;
+    el.docPaper.style.fontSize = `${state.rtfSize}pt`;
+  }
+
+  async function renderSelectedMode(item) {
+    const token = ++activeSelectToken;
+    clearTimeout(loadFallbackTimer);
+    syncModeTabs();
+
+    if (state.viewMode === 'instant' || state.viewMode === 'rtf') {
+      el.docIframe.classList.add('hidden');
+      el.docIframe.src = 'about:blank';
+      el.viewerLocalNotice.classList.add('hidden');
+      el.nativeDocWrap.classList.remove('hidden');
+
+      const cached = state.docxCache.get(item.id);
+      if (!cached) {
+        el.viewerLoadingText.textContent = 'Opening report…';
+        el.viewerLoading.classList.remove('hidden');
+        el.viewerSpeed.classList.add('hidden');
+      }
+
+      try {
+        const doc = await fetchAndParseDocx(item);
+        if (token !== activeSelectToken) return;
+
+        el.viewerLoading.classList.add('hidden');
+        el.viewerSpeed.textContent = doc.fromCache ? 'instant' : `${doc.ms} ms`;
+        el.viewerSpeed.classList.remove('hidden');
+
+        const draft = state.rtfDrafts.get(item.id);
+        el.docPaper.innerHTML = draft ? draft.html : doc.html;
+        applyRtfTypography();
+        el.docImageBanner.classList.toggle('hidden', !doc.hasImages);
+        el.rtfDirtyBanner.classList.toggle('hidden', !(state.viewMode === 'rtf' && draft && draft.dirty));
+        if (state.viewMode === 'rtf') updateWordCount();
+        el.nativeDocWrap.scrollTop = 0;
+      } catch (err) {
+        if (token !== activeSelectToken) return;
+        el.viewerLoading.classList.add('hidden');
+        el.docImageBanner.classList.add('hidden');
+        el.rtfDirtyBanner.classList.add('hidden');
+        el.docPaper.innerHTML = `<p><strong>Could not render preview locally.</strong></p><p>${escapeHtml(err.message || '')}</p><p>Tap <strong>.docx</strong> to download or switch to the <strong>Google</strong> / <strong>MS Word</strong> tab.</p>`;
+      }
+      return;
+    }
+
+    // External lazy viewers (MS Word Online / Google Docs)
+    el.nativeDocWrap.classList.add('hidden');
+    el.viewerSpeed.classList.add('hidden');
+
+    if (isLocalHost()) {
+      el.viewerLoading.classList.add('hidden');
+      el.docIframe.classList.add('hidden');
+      el.docIframe.src = 'about:blank';
+      el.viewerLocalNotice.classList.remove('hidden');
+      return;
+    }
+
+    el.viewerLocalNotice.classList.add('hidden');
+    el.docIframe.classList.remove('hidden');
+    el.viewerLoadingText.textContent =
+      state.viewMode === 'google' ? 'Loading Google Viewer…' : 'Loading Microsoft Word Online…';
+    el.viewerLoading.classList.remove('hidden');
+
+    const absEncoded = encodeURIComponent(getAbsoluteDocUrl(item));
+    const url =
+      state.viewMode === 'google'
+        ? `https://docs.google.com/gview?url=${absEncoded}&embedded=true`
+        : `https://view.officeapps.live.com/op/embed.aspx?src=${absEncoded}`;
+    el.docIframe.src = url;
+
+    loadFallbackTimer = setTimeout(() => {
+      el.viewerLoading.classList.add('hidden');
+    }, 6500);
   }
 
   function selectTemplate(item) {
     state.selectedId = item.id;
     state.selectedItem = item;
 
-    // Highlight selected row without full rerender
     el.templateList.querySelectorAll('.tpl-item').forEach((node) => {
       const sel = node.dataset.id === item.id;
       node.classList.toggle('is-selected', sel);
       node.setAttribute('aria-selected', String(sel));
     });
 
-    // Update header metadata
     el.viewerWelcome.classList.add('hidden');
     el.viewerActive.classList.remove('hidden');
     el.shell.classList.add('mobile-viewer-open');
@@ -602,48 +733,80 @@
       el.viewerAltTitle.classList.add('hidden');
     }
 
-    el.downloadDocxBtn.href = item.file;
-    el.noticeDownloadBtn.href = item.file;
-    el.openWordTab.href = getViewerUrl(item, state.viewerEngine, 'tab');
     el.viewerFilePath.textContent = item.file;
-
+    updateOpenWordLink(item);
     updateActivePinButton();
-    syncEngineButtons();
-    loadIframe(item);
+    renderSelectedMode(item);
     recordRecent(item);
   }
 
-  function syncEngineButtons() {
-    el.engineOffice.classList.toggle('is-active', state.viewerEngine === 'office');
-    el.engineGoogle.classList.toggle('is-active', state.viewerEngine === 'google');
+  function setViewMode(mode) {
+    state.viewMode = mode;
+    saveStorage(STORAGE.mode, mode);
     if (state.selectedItem) {
-      el.openWordTab.href = getViewerUrl(state.selectedItem, state.viewerEngine, 'tab');
-      el.openWordTab.querySelector('span').textContent =
-        state.viewerEngine === 'google' ? 'Open in Viewer' : 'Open in Word';
+      renderSelectedMode(state.selectedItem);
+    } else {
+      syncModeTabs();
     }
   }
 
-  function loadIframe(item, cacheBust = false) {
-    clearTimeout(loadFallbackTimer);
+  /* ------------------------------------------------------------------------
+     Fast Downloads & Share (.docx from cache, .rtf generated in-memory)
+     ------------------------------------------------------------------------ */
 
-    if (isLocalHost()) {
-      el.viewerLoading.classList.add('hidden');
-      el.docIframe.src = 'about:blank';
-      el.viewerLocalNotice.classList.remove('hidden');
+  function triggerDownloadUrl(url, filename) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function downloadCurrentDocx() {
+    const item = state.selectedItem;
+    if (!item) return;
+    const filename = sanitizeFilename(item.name, 'docx');
+    const cached = state.docxCache.get(item.id);
+    if (cached && cached.blobUrl) {
+      // Zero-latency instant download from in-memory cache!
+      triggerDownloadUrl(cached.blobUrl, filename);
+      showToast('Downloaded .docx (instant)');
       return;
     }
+    triggerDownloadUrl(item.file, filename);
+    showToast('Downloading .docx…');
+  }
 
-    el.viewerLocalNotice.classList.add('hidden');
-    el.viewerLoading.classList.remove('hidden');
+  function downloadCurrentRtf() {
+    const item = state.selectedItem;
+    if (!item) return;
+    const rtf = window.RadDocxRtf.htmlToRtf(el.docPaper, state.rtfFont, state.rtfSize);
+    const blob = new Blob([rtf], { type: 'application/rtf;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    triggerDownloadUrl(url, sanitizeFilename(item.name, 'rtf'));
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('Saved .rtf file');
+  }
 
-    let url = getViewerUrl(item, state.viewerEngine, 'embed');
-    if (cacheBust) url += `&_t=${Date.now()}`;
-    el.docIframe.src = url;
-
-    // Never keep spinner stuck if viewer suppresses load event
-    loadFallbackTimer = setTimeout(() => {
-      el.viewerLoading.classList.add('hidden');
-    }, 5500);
+  async function shareCurrentDocx() {
+    const item = state.selectedItem;
+    if (!item || typeof navigator.share !== 'function') return;
+    try {
+      const doc = await fetchAndParseDocx(item);
+      const file = new File([doc.blob], sanitizeFilename(item.name, 'docx'), {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: item.name, files: [file] });
+      } else {
+        await navigator.share({ title: item.name, url: getAbsoluteDocUrl(item) });
+      }
+    } catch (err) {
+      if (err && err.name !== 'AbortError') {
+        showToast('Share cancelled or unavailable');
+      }
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -659,7 +822,7 @@
     const isPinned = state.pinnedIds.has(state.selectedItem.id);
     el.pinActiveBtn.classList.toggle('is-pinned', isPinned);
     el.pinActiveBtn.setAttribute('aria-pressed', String(isPinned));
-    el.pinActiveLabel.textContent = isPinned ? 'Pinned' : 'Pin';
+    el.pinActiveBtn.title = isPinned ? 'Unpin template' : 'Pin template';
   }
 
   function togglePin(id) {
@@ -684,16 +847,8 @@
   }
 
   function recordRecent(item) {
-    const entry = {
-      id: item.id,
-      group: item.group,
-      name: item.name,
-      modality: item.modality,
-    };
-    state.recentEntries = [
-      entry,
-      ...state.recentEntries.filter((r) => r.id !== item.id),
-    ].slice(0, 5);
+    const entry = { id: item.id, group: item.group, name: item.name, modality: item.modality };
+    state.recentEntries = [entry, ...state.recentEntries.filter((r) => r.id !== item.id)].slice(0, 5);
     saveStorage(STORAGE.recent, state.recentEntries);
     renderRecent();
   }
@@ -715,25 +870,17 @@
         <span class="recent-btn-text">${escapeHtml(r.name)}</span>
       `;
       btn.addEventListener('click', async () => {
-        if (r.group === 'hash') {
-          await ensureHashLoaded();
-        }
+        if (r.group === 'hash') await ensureHashLoaded();
         const pool = r.group === 'hash' ? state.hash : state.standard;
         const found = pool.find((x) => x.id === r.id);
         if (found) {
-          if (state.activeGroup !== r.group) {
-            await switchGroup(r.group, false);
-          }
+          if (state.activeGroup !== r.group) await switchGroup(r.group, false);
           selectTemplate(found);
         }
       });
       el.recentList.appendChild(btn);
     }
   }
-
-  /* ------------------------------------------------------------------------
-     Clipboard Helper
-     ------------------------------------------------------------------------ */
 
   async function copyText(text, okMsg) {
     try {
@@ -801,8 +948,7 @@
     });
 
     el.emptySwitchBtn.addEventListener('click', () => {
-      const target = state.activeGroup === 'standard' ? 'hash' : 'standard';
-      switchGroup(target, true);
+      switchGroup(state.activeGroup === 'standard' ? 'hash' : 'standard', true);
     });
 
     document.querySelectorAll('[data-quick-group]').forEach((btn) => {
@@ -823,27 +969,31 @@
       el.shell.classList.remove('mobile-viewer-open');
     });
 
-    el.engineOffice.addEventListener('click', () => {
-      state.viewerEngine = 'office';
-      saveStorage(STORAGE.engine, 'office');
-      syncEngineButtons();
-      if (state.selectedItem) loadIframe(state.selectedItem);
-    });
+    // View mode switcher
+    el.modeInstant.addEventListener('click', () => setViewMode('instant'));
+    el.modeRtf.addEventListener('click', () => setViewMode('rtf'));
+    el.modeOffice.addEventListener('click', () => setViewMode('office'));
+    el.modeGoogle.addEventListener('click', () => setViewMode('google'));
+    el.noticeInstantBtn.addEventListener('click', () => setViewMode('instant'));
 
-    el.engineGoogle.addEventListener('click', () => {
-      state.viewerEngine = 'google';
-      saveStorage(STORAGE.engine, 'google');
-      syncEngineButtons();
-      if (state.selectedItem) loadIframe(state.selectedItem);
-    });
-
-    el.reloadViewerBtn.addEventListener('click', () => {
-      if (state.selectedItem) loadIframe(state.selectedItem, true);
-    });
-
+    // Primary actions
     el.pinActiveBtn.addEventListener('click', () => {
       if (state.selectedItem) togglePin(state.selectedItem.id);
     });
+
+    el.copyDocBtn.addEventListener('click', async () => {
+      if (!state.selectedItem) return;
+      try {
+        const rich = await window.RadDocxRtf.copyRichHtmlAndText(el.docPaper);
+        showToast(rich ? 'Copied formatted report' : 'Copied report text');
+      } catch {
+        showToast('Could not copy report');
+      }
+    });
+
+    el.shareDocxBtn.addEventListener('click', shareCurrentDocx);
+    el.downloadDocxBtn.addEventListener('click', downloadCurrentDocx);
+    el.downloadRtfBtn.addEventListener('click', downloadCurrentRtf);
 
     el.copyHeadingBtn.addEventListener('click', () => {
       if (state.selectedItem) copyText(state.selectedItem.name, 'Heading copied');
@@ -853,19 +1003,69 @@
       if (state.selectedItem) copyText(getAbsoluteDocUrl(state.selectedItem), '.docx URL copied');
     });
 
-    el.noticeCopyUrlBtn.addEventListener('click', () => {
-      if (state.selectedItem) copyText(state.selectedItem.file, 'File path copied');
-    });
-
     el.docIframe.addEventListener('load', () => {
       clearTimeout(loadFallbackTimer);
       el.viewerLoading.classList.add('hidden');
     });
 
-    // Global Keyboard Shortcuts
+    // RTF Toolbar commands
+    el.rtfToolbar.querySelectorAll('[data-cmd]').forEach((btn) => {
+      btn.addEventListener('mousedown', (e) => e.preventDefault()); // keep editor focus/selection
+      btn.addEventListener('click', () => {
+        document.execCommand(btn.dataset.cmd, false, null);
+        saveDraftFromDom();
+        el.docPaper.focus();
+      });
+    });
+
+    el.rtfFont.addEventListener('change', () => {
+      state.rtfFont = el.rtfFont.value;
+      applyRtfTypography();
+    });
+
+    el.rtfSize.addEventListener('change', () => {
+      state.rtfSize = parseInt(el.rtfSize.value, 10) || 11;
+      applyRtfTypography();
+    });
+
+    el.rtfCopyPlainBtn.addEventListener('click', () => {
+      const txt = (el.docPaper.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+      copyText(txt, 'Plain text copied');
+    });
+
+    el.rtfPrintBtn.addEventListener('click', () => window.print());
+
+    el.rtfResetBtn.addEventListener('click', () => {
+      if (!state.selectedItem) return;
+      const cached = state.docxCache.get(state.selectedItem.id);
+      if (!cached) {
+        if (state.selectedItem) renderSelectedMode(state.selectedItem);
+        return;
+      }
+      state.rtfDrafts.delete(state.selectedItem.id);
+      el.docPaper.innerHTML = cached.html;
+      el.rtfDirtyBanner.classList.add('hidden');
+      updateWordCount();
+      showToast('Reset to original template');
+    });
+
+    function saveDraftFromDom() {
+      if (!state.selectedItem || state.viewMode !== 'rtf') return;
+      state.rtfDrafts.set(state.selectedItem.id, { html: el.docPaper.innerHTML, dirty: true });
+      el.rtfDirtyBanner.classList.remove('hidden');
+      updateWordCount();
+    }
+
+    el.docPaper.addEventListener('input', saveDraftFromDom);
+
+    // Global Keyboard Shortcuts (never hijack keys while editing inside RTF Editor!)
     document.addEventListener('keydown', (e) => {
-      const targetTag = (e.target && e.target.tagName) || '';
-      const inInput = targetTag === 'INPUT' || targetTag === 'TEXTAREA';
+      const target = e.target;
+      const tag = (target && target.tagName) || '';
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const inEditor = Boolean(target && target.isContentEditable);
+
+      if (inEditor) return;
 
       if (e.key === '/' && !inInput) {
         e.preventDefault();
@@ -887,12 +1087,10 @@
         if (inInput && e.key === 'ArrowUp') return;
         e.preventDefault();
         const curIdx = state.filtered.findIndex((it) => it.id === state.selectedId);
-        let nextIdx = 0;
-        if (e.key === 'ArrowDown') {
-          nextIdx = curIdx < 0 ? 0 : Math.min(curIdx + 1, state.filtered.length - 1);
-        } else {
-          nextIdx = curIdx <= 0 ? 0 : curIdx - 1;
-        }
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? curIdx < 0 ? 0 : Math.min(curIdx + 1, state.filtered.length - 1)
+            : curIdx <= 0 ? 0 : curIdx - 1;
         const nextItem = state.filtered[nextIdx];
         selectTemplate(nextItem);
         const row = el.templateList.querySelector(`.tpl-item[data-id="${CSS.escape(nextItem.id)}"]`);
