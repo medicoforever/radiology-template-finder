@@ -1,0 +1,30 @@
+{
+  "total": 300,
+  "sourceRepo": "medicoforever/Radiology-dictation-",
+  "groups": {
+    "standard": {
+      "label": "Standard",
+      "count": 72,
+      "indexFile": "data/standard-index.json",
+      "modalities": {
+        "CT": 39,
+        "MRI": 33
+      }
+    },
+    "hash": {
+      "label": "# Templates",
+      "count": 228,
+      "indexFile": "data/hash-index.json",
+      "modalities": {
+        "CT": 50,
+        "MRI": 16,
+        "US": 81,
+        "DX": 35,
+        "MG": 9,
+        "NM": 30,
+        "PT": 7
+      }
+    }
+  },
+  "searchMode": "heading-only"
+}

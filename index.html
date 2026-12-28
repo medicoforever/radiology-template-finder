@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RadTemplate — Radiology Heading-Only Template Finder</title>
+  <meta name="description" content="Fast heading-only radiology report template finder for CT, MRI, US, DX, NM, MG, and PT. Segregates Standard non-# templates from # templates with browser-based MS Word viewing.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b6e78'/%3E%3Ccircle cx='16' cy='16' r='8.5' fill='none' stroke='%23ffffff' stroke-width='2.2'/%3E%3Cpath d='M16 11v10M11 16h10' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar" role="banner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="8.5"></circle>
+            <path d="M12 8v8M8 12h8"></path>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">RadTemplate</h1>
+          <span class="brand-sub">Heading-only index</span>
+        </div>
+      </div>
+
+      <!-- Meta-level Group Segregator -->
+      <nav class="group-tabs" aria-label="Template group">
+        <button id="tab-standard" class="group-tab is-active" type="button" data-group="standard" aria-pressed="true">
+          <span>Standard</span>
+          <span class="tab-count" id="count-standard">72</span>
+        </button>
+        <button id="tab-hash" class="group-tab" type="button" data-group="hash" aria-pressed="false" title="Segregated # heading report templates">
+          <span class="hash-glyph">#</span>
+          <span>Templates</span>
+          <span class="tab-count" id="count-hash">228</span>
+        </button>
+        <button id="tab-pinned" class="group-tab group-tab-pinned" type="button" data-group="pinned" aria-pressed="false" title="Your starred templates on this device">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+          </svg>
+          <span class="tab-label-desktop">Pinned</span>
+          <span class="tab-count" id="count-pinned">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle reading-room dark theme" title="Toggle reading-room theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left Column: Search, Modality Filters, Results -->
+      <section class="sidebar-pane" aria-label="Template search and list">
+        <div class="search-panel">
+          <div class="search-box">
+            <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              id="search-input"
+              class="search-input"
+              type="search"
+              placeholder="Search report headings… (e.g. brain plain, lumbar)"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              aria-label="Search report headings only"
+            >
+            <button id="search-clear" class="search-clear hidden" type="button" aria-label="Clear search">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+            <kbd class="search-kbd" aria-hidden="true">/</kbd>
+          </div>
+
+          <div class="modality-row" id="modality-filters" role="group" aria-label="Filter by modality"></div>
+
+          <div class="list-status-bar">
+            <span id="results-summary" class="results-summary">Loading templates…</span>
+            <span class="scope-tag" id="scope-tag" title="Search only scans heading metadata. Report body text is never downloaded or indexed.">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              </svg>
+              Headings only
+            </span>
+          </div>
+        </div>
+
+        <div class="results-scroll" id="results-scroll">
+          <ul id="template-list" class="template-list" role="listbox" aria-label="Matching templates"></ul>
+          <div id="empty-state" class="list-empty hidden">
+            <p class="list-empty-title" id="empty-title">No matching headings</p>
+            <p class="list-empty-desc" id="empty-desc">Try a shorter term or switch modality.</p>
+            <div class="list-empty-actions">
+              <button id="empty-reset-btn" class="btn btn-secondary btn-sm" type="button">Reset filters</button>
+              <button id="empty-switch-btn" class="btn btn-ghost btn-sm hidden" type="button"></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Browser MS Word Viewer -->
+      <section class="viewer-pane" id="viewer-pane" aria-label="Document viewer">
+        <!-- Empty / Welcome Viewer State -->
+        <div id="viewer-welcome" class="viewer-welcome">
+          <div class="welcome-card">
+            <div class="welcome-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="8" y1="13" x2="16" y2="13"></line>
+                <line x1="8" y1="17" x2="13" y2="17"></line>
+              </svg>
+            </div>
+            <h2 class="welcome-title">Select a template to open in Word</h2>
+            <p class="welcome-desc">
+              Standard non-<code>#</code> templates are loaded by default for routine scan-centre reporting.
+              Switch to <strong># Templates</strong> anytime to search the segregated 228-template archive.
+            </p>
+
+            <div class="quick-picks" id="quick-picks">
+              <button class="quick-chip" type="button" data-quick-group="standard" data-quick-mod="CT">
+                <span class="mod-dot mod-dot-CT"></span>
+                <span>Browse CT</span>
+                <span class="quick-chip-count">39</span>
+              </button>
+              <button class="quick-chip" type="button" data-quick-group="standard" data-quick-mod="MRI">
+                <span class="mod-dot mod-dot-MRI"></span>
+                <span>Browse MRI</span>
+                <span class="quick-chip-count">33</span>
+              </button>
+              <button class="quick-chip" type="button" data-quick-group="hash" data-quick-mod="ALL">
+                <span class="mod-dot mod-dot-HASH"></span>
+                <span># Templates</span>
+                <span class="quick-chip-count">228</span>
+              </button>
+            </div>
+
+            <div id="recent-block" class="recent-block hidden">
+              <div class="recent-label">Recently opened</div>
+              <div id="recent-list" class="recent-list"></div>
+            </div>
+
+            <div class="shortcut-row" aria-label="Keyboard shortcuts">
+              <span><kbd>/</kbd> Search</span>
+              <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+              <span><kbd>Enter</kbd> Open</span>
+              <span><kbd>Esc</kbd> Close</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Document View -->
+        <div id="viewer-active" class="viewer-active hidden">
+          <div class="viewer-header">
+            <div class="viewer-header-top">
+              <button id="mobile-back-btn" class="icon-btn mobile-only" type="button" aria-label="Back to template list">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="19" y1="12" x2="5" y2="12"></line>
+                  <polyline points="12 19 5 12 12 5"></polyline>
+                </svg>
+              </button>
+              <div class="viewer-meta">
+                <div class="viewer-badges">
+                  <span id="viewer-modality-badge" class="mod-badge">CT</span>
+                  <span id="viewer-group-badge" class="pool-badge">Standard</span>
+                  <span id="viewer-size" class="viewer-size">32 KB</span>
+                </div>
+                <h2 id="viewer-title" class="viewer-title">Template Heading</h2>
+                <p id="viewer-alt-title" class="viewer-alt-title hidden"></p>
+              </div>
+            </div>
+
+            <div class="viewer-toolbar">
+              <div class="viewer-toolbar-left">
+                <div class="engine-switch" role="group" aria-label="Browser viewer engine">
+                  <button id="engine-office" class="engine-btn is-active" type="button" data-engine="office">MS Word</button>
+                  <button id="engine-google" class="engine-btn" type="button" data-engine="google">Google Viewer</button>
+                </div>
+                <button id="reload-viewer-btn" class="icon-btn icon-btn-sm" type="button" title="Reload preview" aria-label="Reload preview">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="viewer-toolbar-right">
+                <button id="pin-active-btn" class="btn btn-secondary btn-sm" type="button" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                  </svg>
+                  <span id="pin-active-label">Pin</span>
+                </button>
+                <button id="copy-heading-btn" class="btn btn-secondary btn-sm" type="button">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <span>Copy Title</span>
+                </button>
+                <a id="open-word-tab" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer">
+                  <span>Open in Word</span>
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                    <polyline points="15 3 21 3 21 9"></polyline>
+                    <line x1="10" y1="14" x2="21" y2="3"></line>
+                  </svg>
+                </a>
+                <a id="download-docx-btn" class="btn btn-primary btn-sm" href="#" download>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="7 10 12 15 17 10"></polyline>
+                    <line x1="12" y1="15" x2="12" y2="3"></line>
+                  </svg>
+                  <span>Download .docx</span>
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div class="viewer-stage">
+            <div id="viewer-loading" class="viewer-overlay hidden">
+              <div class="spinner" aria-hidden="true"></div>
+              <p>Loading document in browser viewer…</p>
+            </div>
+
+            <div id="viewer-localhost-notice" class="viewer-overlay viewer-notice hidden">
+              <div class="notice-card">
+                <h3>Local preview mode</h3>
+                <p>
+                  Microsoft Word Online needs a public HTTPS URL (such as your live GitHub Pages site) to render <code>.docx</code> files inside this frame.
+                </p>
+                <p class="notice-sub">
+                  You can still test all heading searches, modality filters, Standard vs <code>#</code> segregation, and download this exact <code>.docx</code> file right now.
+                </p>
+                <div class="notice-actions">
+                  <a id="notice-download-btn" class="btn btn-primary btn-sm" href="#" download>Download .docx</a>
+                  <button id="notice-copy-url-btn" class="btn btn-secondary btn-sm" type="button">Copy file path</button>
+                </div>
+              </div>
+            </div>
+
+            <iframe
+              id="doc-iframe"
+              class="doc-iframe"
+              title="Microsoft Word Document Preview"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+              referrerpolicy="no-referrer-when-downgrade"
+            ></iframe>
+          </div>
+
+          <footer class="viewer-footer">
+            <code id="viewer-file-path" class="viewer-file-path">docs/standard/ct/…</code>
+            <button id="copy-link-btn" class="footer-link-btn" type="button">Copy .docx URL</button>
+          </footer>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
