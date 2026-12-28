@@ -518,7 +518,19 @@
       try {
         await ensureHashLoaded();
       } catch {
-        return;
+        if (group === 'hash') {
+          state.activeModality = 'ALL';
+          el.modalityFilters.innerHTML = '';
+          el.templateList.innerHTML = '';
+          el.resultsSummary.textContent = 'Could not load # templates';
+          el.emptyState.classList.remove('hidden');
+          el.emptyTitle.textContent = 'Could not load # templates';
+          el.emptyDesc.textContent = 'Check your connection and try switching tabs again.';
+          el.emptyResetBtn.textContent = 'Back to Standard';
+          el.emptySwitchBtn.classList.add('hidden');
+          return;
+        }
+        // For Pinned, fall through and still display any pinned Standard templates
       }
     }
 
@@ -772,7 +784,10 @@
     });
 
     el.emptyResetBtn.addEventListener('click', () => {
-      if (state.activeGroup === 'pinned' && state.pinnedIds.size === 0) {
+      if (
+        (state.activeGroup === 'pinned' && state.pinnedIds.size === 0) ||
+        (state.activeGroup === 'hash' && !state.hashLoaded)
+      ) {
         switchGroup('standard', false);
         return;
       }
