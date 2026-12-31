@@ -1029,7 +1029,7 @@
     });
 
     el.rtfCopyPlainBtn.addEventListener('click', () => {
-      const txt = (el.docPaper.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+      const txt = window.RadDocxRtf.buildCleanPlainText(el.docPaper);
       copyText(txt, 'Plain text copied');
     });
 

@@ -302,7 +302,7 @@
 
     if (spacingEl) {
       const afterTwips = parseInt(getAttr(spacingEl, 'after'), 10);
-      if (!Number.isNaN(afterTwips) && afterTwips >= 0) {
+      if (!Number.isNaN(afterTwips) && afterTwips > 0) {
         const afterPx = Math.min(Math.round(afterTwips / 15), 24);
         styles.push(`margin-bottom:${afterPx}px`);
       }
@@ -325,7 +325,7 @@
     const styleAttr = styles.length ? ` style="${styles.join(';')}"` : '';
 
     if (isBlank && !listPrefix) {
-      return `<p class="doc-empty-line"${styleAttr}><br></p>`;
+      return `<p class="doc-empty-line" style="margin:0"><br></p>`;
     }
 
     const isHeading = pStyle.startsWith('heading') || pStyle === 'title';
@@ -512,11 +512,15 @@
     const safeFont = String(fontName || 'Calibri').replace(/[;{}]/g, '');
 
     let body = '';
+    let lastWasBlank = false;
     const walkBlock = (el, inCell = false) => {
       if (!el) return;
       if (el.nodeType === 3) {
         const txt = (el.nodeValue || '').trim();
-        if (txt) body += rtfEscapeText(txt) + (inCell ? '' : '\\par\n');
+        if (txt) {
+          lastWasBlank = false;
+          body += rtfEscapeText(txt) + (inCell ? '' : '\\par\n');
+        }
         return;
       }
       if (el.nodeType !== 1) return;
@@ -551,25 +555,28 @@
           }
           body += '\\row\n';
         });
-        body += '\\pard\\ql\\par\n';
+        body += '\\pard\\ql\\sa0\\sb0\\sl240\\slmult1\\par\n';
+        lastWasBlank = true;
         return;
       }
 
       if (tag === 'ul' || tag === 'ol') {
+        lastWasBlank = false;
         let idx = 1;
         for (const li of el.children) {
           if (li.tagName !== 'LI') continue;
           const prefix = tag === 'ol' ? `${idx++}. ` : '\\u8226? ';
           const content = renderInlineNodesToRtf(li, { sizeHalfPt: baseHalfPt });
-          body += `\\pard\\li360\\fi-200\\ql\\sa60\\fs${baseHalfPt} ${prefix}${content}\\par\n`;
+          body += `\\pard\\li360\\fi-200\\ql\\sa0\\sb0\\sl240\\slmult1\\fs${baseHalfPt} ${prefix}${content}\\par\n`;
         }
         return;
       }
 
       if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
+        lastWasBlank = false;
         const align = rtfAlignCode(el);
         const content = renderInlineNodesToRtf(el, { bold: true, sizeHalfPt: baseHalfPt + 2 });
-        body += `\\pard${align}\\sa100\\sb120\\fs${baseHalfPt + 2} ${content}\\par\n`;
+        body += `\\pard${align}\\sa0\\sb0\\sl240\\slmult1\\fs${baseHalfPt + 2} ${content}\\par\n`;
         return;
       }
 
@@ -585,14 +592,19 @@
         const align = rtfAlignCode(el);
         const content = renderInlineNodesToRtf(el, { sizeHalfPt: baseHalfPt });
         if (!content || content === '\\line ') {
-          body += `\\pard${align}\\sa60\\fs${baseHalfPt}\\par\n`;
+          if (!lastWasBlank) {
+            body += `\\pard${align}\\sa0\\sb0\\sl240\\slmult1\\fs${baseHalfPt}\\par\n`;
+            lastWasBlank = true;
+          }
         } else {
-          body += `\\pard${align}\\sa80\\fs${baseHalfPt} ${content}\\par\n`;
+          lastWasBlank = false;
+          body += `\\pard${align}\\sa0\\sb0\\sl240\\slmult1\\fs${baseHalfPt} ${content}\\par\n`;
         }
         return;
       }
 
-      body += `\\pard\\ql\\sa80\\fs${baseHalfPt} ${renderInlineNodesToRtf(el, { sizeHalfPt: baseHalfPt })}\\par\n`;
+      lastWasBlank = false;
+      body += `\\pard\\ql\\sa0\\sb0\\sl240\\slmult1\\fs${baseHalfPt} ${renderInlineNodesToRtf(el, { sizeHalfPt: baseHalfPt })}\\par\n`;
     };
 
     for (const ch of rootEl.childNodes) walkBlock(ch, false);
@@ -601,33 +613,216 @@
       `{\\rtf1\\ansi\\ansicpg1252\\deff0\\nouicompat\n` +
       `{\\fonttbl{\\f0\\fswiss\\fcharset0 ${safeFont};}}\n` +
       `{\\colortbl ;\\red0\\green0\\blue0;}\n` +
-      `\\viewkind4\\uc1\\pard\\sa80\\sl252\\slmult1\\f0\\fs${baseHalfPt}\\cf1\n` +
+      `\\viewkind4\\uc1\\pard\\sa0\\sb0\\sl240\\slmult1\\f0\\fs${baseHalfPt}\\cf1\n` +
       body +
       `}`
     );
   }
 
   /* ------------------------------------------------------------------------
+     Helpers: compact MS Word / RIS clipboard HTML & clean plain text
+     ------------------------------------------------------------------------ */
+
+  const WORD_ZERO_SPACE_CSS =
+    'margin:0;margin-top:0;margin-bottom:.0001pt;mso-para-margin:0cm;mso-para-margin-top:0cm;mso-para-margin-bottom:.0001pt;line-height:normal;';
+
+  const WORD_CLIPBOARD_STYLE =
+    '<style>' +
+    'p,h1,h2,h3,h4,li,div{' +
+    'margin:0 !important;margin-top:0 !important;margin-bottom:.0001pt !important;' +
+    'padding-top:0 !important;padding-bottom:0 !important;' +
+    'mso-para-margin:0cm !important;mso-para-margin-top:0cm !important;mso-para-margin-bottom:.0001pt !important;' +
+    'line-height:normal !important;' +
+    '}' +
+    'ul,ol{margin-top:0 !important;margin-bottom:0 !important;}' +
+    '</style>';
+
+  function isEmptyBlockEl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.querySelector('table,img,ul,ol')) return false;
+    const raw = (el.textContent || '').replace(/[\u200B\u00A0]/g, '').trim();
+    return raw.length === 0;
+  }
+
+  function applyWordZeroSpacing(el, isHeading) {
+    const existing = [];
+    if (el.style) {
+      if (el.style.textAlign) existing.push(`text-align:${el.style.textAlign}`);
+      if (el.style.paddingLeft) existing.push(`padding-left:${el.style.paddingLeft}`);
+      if (el.style.textIndent) existing.push(`text-indent:${el.style.textIndent}`);
+      if (el.style.fontSize) existing.push(`font-size:${el.style.fontSize}`);
+      if (el.style.color) existing.push(`color:${el.style.color}`);
+      if (el.style.backgroundColor) existing.push(`background-color:${el.style.backgroundColor}`);
+    }
+    if (isHeading && (!el.style || !el.style.fontWeight)) {
+      existing.push('font-weight:bold');
+    }
+    const prefix = existing.length ? `${existing.join(';')};` : '';
+    el.setAttribute('style', `${prefix}${WORD_ZERO_SPACE_CSS}`);
+    el.removeAttribute('class');
+  }
+
+  function collapseConsecutiveEmptyBlocks(container) {
+    let prevWasEmpty = false;
+    const children = Array.from(container.children);
+    for (const child of children) {
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'table' || tag === 'ul' || tag === 'ol') {
+        prevWasEmpty = false;
+        continue;
+      }
+      if (isEmptyBlockEl(child)) {
+        if (prevWasEmpty) {
+          child.remove();
+        } else {
+          prevWasEmpty = true;
+        }
+      } else {
+        prevWasEmpty = false;
+      }
+    }
+    // Trim leading/trailing empty spacer paragraphs
+    while (container.firstElementChild && isEmptyBlockEl(container.firstElementChild)) {
+      container.firstElementChild.remove();
+    }
+    while (container.lastElementChild && isEmptyBlockEl(container.lastElementChild)) {
+      container.lastElementChild.remove();
+    }
+  }
+
+  function buildCompactClipboardHtml(rootEl) {
+    const clone = rootEl.cloneNode(true);
+    collapseConsecutiveEmptyBlocks(clone);
+
+    const blocks = clone.querySelectorAll('p, h1, h2, h3, h4, li');
+    blocks.forEach((el) => {
+      const tag = el.tagName.toLowerCase();
+      const isHeading = tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4';
+      applyWordZeroSpacing(el, isHeading);
+    });
+
+    // Clean internal classes on tables/spans and ensure compact cell paragraphs
+    clone.querySelectorAll('table').forEach((tbl) => {
+      tbl.removeAttribute('class');
+      tbl.setAttribute('border', '1');
+      tbl.setAttribute('cellpadding', '4');
+      tbl.setAttribute('cellspacing', '0');
+      tbl.setAttribute('style', 'border-collapse:collapse;width:100%;margin:4pt 0;');
+    });
+    clone.querySelectorAll('td, th').forEach((cell) => {
+      cell.removeAttribute('class');
+      const existing = [];
+      if (cell.style && cell.style.textAlign) existing.push(`text-align:${cell.style.textAlign}`);
+      if (cell.style && cell.style.backgroundColor) existing.push(`background-color:${cell.style.backgroundColor}`);
+      existing.push('border:1px solid #000000;padding:3pt 6pt;vertical-align:top;');
+      cell.setAttribute('style', existing.join(';'));
+    });
+    clone.querySelectorAll('.doc-list-marker').forEach((sp) => sp.removeAttribute('class'));
+
+    // Replace empty <p><br></p> content with &nbsp; so Word keeps exact single-line height
+    clone.querySelectorAll('p').forEach((p) => {
+      if (isEmptyBlockEl(p)) {
+        p.innerHTML = '&nbsp;';
+      }
+    });
+
+    return `<html><head><meta charset="utf-8">${WORD_CLIPBOARD_STYLE}</head><body>${clone.innerHTML}</body></html>`;
+  }
+
+  function buildCleanPlainText(rootEl) {
+    const clone = rootEl.cloneNode(true);
+    collapseConsecutiveEmptyBlocks(clone);
+    const lines = [];
+    const walk = (node) => {
+      for (const ch of node.childNodes) {
+        if (ch.nodeType === 3) {
+          const t = (ch.nodeValue || '').trim();
+          if (t) lines.push(t);
+          continue;
+        }
+        if (ch.nodeType !== 1) continue;
+        const tag = ch.tagName.toLowerCase();
+        if (tag === 'table') {
+          ch.querySelectorAll('tr').forEach((tr) => {
+            const cells = Array.from(tr.children)
+              .filter((c) => c.tagName === 'TD' || c.tagName === 'TH')
+              .map((c) => (c.textContent || '').replace(/\s+/g, ' ').trim());
+            if (cells.length) lines.push(cells.join('\t'));
+          });
+        } else if (tag === 'ul' || tag === 'ol') {
+          let i = 1;
+          Array.from(ch.children).forEach((li) => {
+            if (li.tagName !== 'LI') return;
+            const txt = (li.textContent || '').replace(/\s+/g, ' ').trim();
+            if (txt) lines.push(tag === 'ol' ? `${i++}. ${txt}` : `• ${txt}`);
+          });
+        } else if (tag === 'p' || tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'div') {
+          const hasBlockChild = Array.from(ch.children).some((c) =>
+            ['P', 'DIV', 'TABLE', 'UL', 'OL', 'H1', 'H2', 'H3', 'H4'].includes(c.tagName)
+          );
+          if (hasBlockChild) {
+            walk(ch);
+          } else if (isEmptyBlockEl(ch)) {
+            if (lines.length > 0 && lines[lines.length - 1] !== '') lines.push('');
+          } else {
+            const tmp = ch.cloneNode(true);
+            tmp.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+            const rawLines = (tmp.textContent || '').replace(/\u00A0/g, ' ').split('\n');
+            rawLines.forEach((line) => {
+              const cleaned = line.replace(/[ \t]+/g, ' ').trim();
+              if (cleaned) lines.push(cleaned);
+            });
+          }
+        }
+      }
+    };
+    walk(clone);
+    while (lines.length && lines[lines.length - 1] === '') lines.pop();
+    return lines.join('\n');
+  }
+
+  /* ------------------------------------------------------------------------
      Public: copyRichHtmlAndText(rootEl)
-     Copies both formatted HTML (for MS Word / RIS) and clean plain text
+     Copies both compact MS-Word-safe formatted HTML and clean single-spaced plain text
      ------------------------------------------------------------------------ */
 
   async function copyRichHtmlAndText(rootEl) {
-    const html = rootEl.innerHTML;
-    const text = (rootEl.innerText || rootEl.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+    const html = buildCompactClipboardHtml(rootEl);
+    const text = buildCleanPlainText(rootEl);
 
+    // Strategy 1: Async Clipboard API with ClipboardItem (preferred on modern mobile & desktop)
     if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
       try {
-        const htmlBlob = new Blob([`<html><body>${html}</body></html>`], { type: 'text/html' });
+        const htmlBlob = new Blob([html], { type: 'text/html' });
         const textBlob = new Blob([text], { type: 'text/plain' });
         await navigator.clipboard.write([
           new ClipboardItem({ 'text/html': htmlBlob, 'text/plain': textBlob }),
         ]);
         return true;
       } catch {
-        /* fallback to plain text below */
+        /* fallback to execCommand copy event listener below */
       }
     }
+
+    // Strategy 2: execCommand('copy') with custom copy event (works in older Android WebViews)
+    try {
+      let copiedRich = false;
+      const listener = (e) => {
+        if (e.clipboardData) {
+          e.preventDefault();
+          e.clipboardData.setData('text/html', html);
+          e.clipboardData.setData('text/plain', text);
+          copiedRich = true;
+        }
+      };
+      document.addEventListener('copy', listener);
+      const ok = document.execCommand('copy');
+      document.removeEventListener('copy', listener);
+      if (ok && copiedRich) return true;
+    } catch {
+      /* fallback to plain text below */
+    }
+
     await navigator.clipboard.writeText(text);
     return false;
   }
@@ -636,5 +831,6 @@
     parseDocxArrayBuffer,
     htmlToRtf,
     copyRichHtmlAndText,
+    buildCleanPlainText,
   };
 })();
